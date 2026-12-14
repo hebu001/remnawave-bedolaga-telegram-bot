@@ -200,6 +200,7 @@ async def get_payment_methods(
                     {
                         'id': opt_id,
                         'name': opt_name,
+                        'display_icon': opt.get('display_icon'),
                         'description': description,
                     }
                 )
@@ -209,6 +210,7 @@ async def get_payment_methods(
             PaymentMethodResponse(
                 id=method_id,
                 name=method_data['name'],
+                display_icon=method_data.get('display_icon'),
                 description=method_data.get('description'),
                 min_amount_kopeks=method_data['min_amount_kopeks'],
                 max_amount_kopeks=method_data['max_amount_kopeks'],

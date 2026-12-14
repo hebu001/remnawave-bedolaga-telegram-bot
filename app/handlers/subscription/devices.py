@@ -1844,8 +1844,8 @@ async def handle_device_guide(callback: types.CallbackQuery, db_user: User, db: 
                 '1. Установите приложение по ссылке выше',
             ),
             texts.t(
-                'SUBSCRIPTION_DEVICE_HOW_TO_STEP2',
-                '2. Нажмите кнопку "Подключиться" ниже',
+                'SUBSCRIPTION_DEVICE_HOW_TO_ADD',
+                '2. Добавьте подписку в выбранное приложение',
             ),
             texts.t(
                 'SUBSCRIPTION_DEVICE_HOW_TO_STEP3',

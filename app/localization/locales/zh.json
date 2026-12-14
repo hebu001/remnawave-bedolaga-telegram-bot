@@ -1414,7 +1414,7 @@
   "SUBSCRIPTION_DEVICE_FEATURED_APP": "📋<b>推荐应用：</b>{app_name}",
   "SUBSCRIPTION_DEVICE_GUIDE_TITLE": "📱<b>{device_name}设置</b>",
   "SUBSCRIPTION_DEVICE_HOW_TO_STEP1": "1.通过上方链接安装应用",
-  "SUBSCRIPTION_DEVICE_HOW_TO_STEP2": "2.点击下方的“连接”按钮",
+  "SUBSCRIPTION_DEVICE_HOW_TO_ADD": "2. 将订阅添加到所选应用",
   "SUBSCRIPTION_DEVICE_HOW_TO_STEP3": "3.打开应用并粘贴链接",
   "SUBSCRIPTION_DEVICE_HOW_TO_STEP4": "4.连接到服务器",
   "SUBSCRIPTION_DEVICE_HOW_TO_TITLE": "💡<b>如何连接：</b>",

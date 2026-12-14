@@ -1,7 +1,7 @@
 """Balance and payment schemas for cabinet."""
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -39,8 +39,13 @@ class TransactionListResponse(BaseModel):
     pages: int
 
 
+PaymentDisplayIcon = Literal['sbp', 'card']
+
+
 class PaymentOptionResponse(BaseModel):
     """Payment method option (e.g. Platega sub-methods)."""
+
+    display_icon: PaymentDisplayIcon | None = None
 
     id: str
     name: str
@@ -49,6 +54,8 @@ class PaymentOptionResponse(BaseModel):
 
 class PaymentMethodResponse(BaseModel):
     """Available payment method."""
+
+    display_icon: PaymentDisplayIcon | None = None
 
     id: str
     name: str

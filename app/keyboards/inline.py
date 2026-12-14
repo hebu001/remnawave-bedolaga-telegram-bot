@@ -3352,7 +3352,7 @@ def get_connection_guide_keyboard(
                     keyboard.append(
                         [
                             InlineKeyboardButton(
-                                text=f'📥 {btn_text}',
+                                text=btn_text,
                                 url=btn_url,
                                 style='primary',
                             )
@@ -3383,7 +3383,7 @@ def get_connection_guide_keyboard(
                     keyboard.append(
                         [
                             InlineKeyboardButton(
-                                text=texts.t('CONNECT_BUTTON', '🔗 Подключиться'),
+                                text=btn_text,
                                 url=final_url,
                                 style='success',
                             )
@@ -3398,7 +3398,7 @@ def get_connection_guide_keyboard(
                     keyboard.append(
                         [
                             InlineKeyboardButton(
-                                text=texts.t('CONNECT_BUTTON', '🔗 Подключиться'),
+                                text=btn_text,
                                 callback_data=_osl_cb,
                                 style='success',
                             )
@@ -3408,7 +3408,7 @@ def get_connection_guide_keyboard(
                     keyboard.append(
                         [
                             InlineKeyboardButton(
-                                text=texts.t('CONNECT_BUTTON', '🔗 Подключиться'),
+                                text=btn_text,
                                 url=subscription_url,
                                 style='success',
                             )

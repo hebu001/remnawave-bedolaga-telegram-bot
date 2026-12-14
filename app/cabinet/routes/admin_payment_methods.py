@@ -1,6 +1,7 @@
 """Admin routes for payment method configuration in cabinet."""
 
 from datetime import datetime
+from typing import Annotated
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -20,6 +21,7 @@ from app.services.payment_method_config_service import (
 )
 
 from ..dependencies import get_cabinet_db, require_permission
+from ..schemas.balance import PaymentDisplayIcon
 
 
 logger = structlog.get_logger(__name__)
@@ -39,6 +41,8 @@ class PaymentMethodConfigResponse(BaseModel):
     method_id: str
     sort_order: int
     is_enabled: bool
+    display_icon: PaymentDisplayIcon | None = None
+    option_icons: dict[str, PaymentDisplayIcon] = Field(default_factory=dict)
     display_name: str | None = None
     default_display_name: str
     description: str | None = None
@@ -64,6 +68,10 @@ class PaymentMethodConfigResponse(BaseModel):
 
 
 class PaymentMethodConfigUpdateRequest(BaseModel):
+    display_icon: PaymentDisplayIcon | None = None
+    option_icons: dict[Annotated[str, Field(min_length=1, max_length=50)], PaymentDisplayIcon] | None = Field(
+        default=None, max_length=32
+    )
     is_enabled: bool | None = None
     display_name: str | None = Field(default=None, description='Null to reset to default')
     sub_options: dict[str, bool] | None = None
@@ -132,6 +140,8 @@ def _enrich_config(config, defaults: dict) -> PaymentMethodConfigResponse:
         sort_order=config.sort_order,
         is_enabled=config.is_enabled,
         display_name=config.display_name,
+        display_icon=config.display_icon,
+        option_icons=config.option_icons or {},
         description=config.description,
         default_display_name=method_def.get('default_display_name', config.method_id),
         sub_options=config.sub_options,
@@ -215,6 +225,11 @@ async def update_payment_method(
     """Update a payment method configuration."""
     # Build update data dict
     data = {}
+
+    if 'display_icon' in request.model_fields_set:
+        data['display_icon'] = request.display_icon
+    if 'option_icons' in request.model_fields_set:
+        data['option_icons'] = request.option_icons or {}
 
     if request.is_enabled is not None:
         data['is_enabled'] = request.is_enabled

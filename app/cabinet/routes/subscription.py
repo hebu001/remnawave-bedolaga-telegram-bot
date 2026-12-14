@@ -28,6 +28,7 @@ from .subscription_modules import (
     tariff_switch_router,
     traffic_router,
 )
+from .subscription_modules.checkout import router as checkout_router
 from .subscription_modules.status import get_subscription as _get_subscription_handler
 
 
@@ -48,6 +49,7 @@ async def get_subscription(
 router.include_router(status_router)
 router.include_router(renewal_router)
 router.include_router(purchase_router)
+router.include_router(checkout_router)
 router.include_router(traffic_router)
 router.include_router(devices_router)
 router.include_router(servers_router)

@@ -1418,7 +1418,7 @@
   "SUBSCRIPTION_DEVICE_FEATURED_APP": "📋 <b>Рекомендований додаток:</b> {app_name}",
   "SUBSCRIPTION_DEVICE_GUIDE_TITLE": "📱 <b>Налаштування для {device_name}</b>",
   "SUBSCRIPTION_DEVICE_HOW_TO_STEP1": "1. Встановіть додаток за посиланням вище",
-  "SUBSCRIPTION_DEVICE_HOW_TO_STEP2": "2. Натисніть кнопку \"Підключитися\" нижче",
+  "SUBSCRIPTION_DEVICE_HOW_TO_ADD": "2. Додайте підписку до вибраного застосунку",
   "SUBSCRIPTION_DEVICE_HOW_TO_STEP3": "3. Відкрийте додаток і вставте посилання",
   "SUBSCRIPTION_DEVICE_HOW_TO_STEP4": "4. Підключіться до сервера",
   "SUBSCRIPTION_DEVICE_HOW_TO_TITLE": "💡 <b>Як підключити:</b>",

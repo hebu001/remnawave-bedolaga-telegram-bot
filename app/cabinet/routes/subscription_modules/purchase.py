@@ -30,9 +30,9 @@ from app.database.crud.subscription import (
     get_subscription_by_user_id,
     should_carry_trial_remaining_days,
 )
-from app.database.crud.tariff import get_tariff_by_id, get_tariffs_for_user
-from app.database.crud.transaction import create_transaction
-from app.database.crud.user import add_user_balance, get_user_by_id, subtract_user_balance
+from app.database.crud.tariff import get_tariff_by_id, get_tariffs_for_user, get_trial_tariff
+from app.database.crud.transaction import create_transaction, emit_transaction_side_effects
+from app.database.crud.user import add_user_balance, get_user_by_id, lock_user_for_pricing, subtract_user_balance
 from app.database.database import AsyncSessionLocal
 from app.database.models import PaymentMethod, Subscription, Tariff, Transaction, TransactionType, User
 from app.services.notification_delivery_service import (
@@ -822,6 +822,8 @@ async def purchase_tariff(
             user=user,
         )
         price_kopeks = result.final_total
+        if request.expected_total_kopeks is not None and request.expected_total_kopeks != price_kopeks:
+            raise HTTPException(status.HTTP_409_CONFLICT, detail='The order price has changed')
         original_price = result.original_total
         bd = result.breakdown
         group_pcts = bd.get('group_discount_pct', {})
@@ -893,11 +895,15 @@ async def purchase_tariff(
                     'subscription_id': existing_subscription.id if existing_subscription else None,
                 }
 
+            saved = False
             try:
-                await user_cart_service.save_user_cart(user.id, cart_data)
+                saved = await user_cart_service.save_user_cart(user.id, cart_data)
                 logger.info('Cart saved for auto-purchase (cabinet) user tariff', user_id=user.id, tariff_id=tariff.id)
             except Exception as e:
                 logger.error('Error saving cart for auto-purchase (cabinet)', error=e)
+
+            if request.expected_total_kopeks is not None and not saved:
+                raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail='Could not save the order')
 
             raise HTTPException(
                 status_code=status.HTTP_402_PAYMENT_REQUIRED,
@@ -1360,95 +1366,51 @@ async def purchase_tariff(
 # ============ Trial ============
 
 
+async def _configured_trial_tariff(db: AsyncSession) -> Tariff | None:
+    # The Telegram bot accepts a hidden trial-only tariff as well as a public one.
+    if settings.is_tariffs_mode():
+        tariff = await get_trial_tariff(db)
+        if tariff is not None:
+            return tariff
+        configured_id = settings.get_trial_tariff_id()
+        if configured_id:
+            return await get_tariff_by_id(db, configured_id)
+    return None
+
+
+def _trial_offer(user: User, tariff: Tariff | None) -> TrialInfoResponse:
+    reason = None
+    if settings.TRIAL_DURATION_DAYS <= 0 or settings.is_trial_disabled_for_user(user.auth_type):
+        reason = 'Trial is not available for your account type'
+    elif user.restriction_subscription:
+        reason = 'Subscription purchases are restricted'
+    elif user.is_trial_already_used():
+        reason = 'Trial already used'
+    forced_devices = None if settings.is_devices_selection_enabled() else settings.get_disabled_mode_device_limit()
+    device_limit = settings.TRIAL_DEVICE_LIMIT if forced_devices is None else forced_devices
+    price = settings.get_trial_activation_price() if settings.is_trial_paid_activation_enabled() else 0
+    return TrialInfoResponse(
+        tariff_id=tariff.id if tariff else None,
+        tariff_name=tariff.name if tariff else None,
+        tariff_description=tariff.description if tariff else None,
+        is_available=reason is None,
+        reason_unavailable=reason,
+        duration_days=(tariff.trial_duration_days if tariff else None) or settings.TRIAL_DURATION_DAYS,
+        traffic_limit_gb=tariff.traffic_limit_gb if tariff else settings.TRIAL_TRAFFIC_LIMIT_GB,
+        device_limit=tariff.device_limit if tariff else device_limit,
+        requires_payment=price > 0,
+        price_kopeks=price,
+        price_rubles=price / 100,
+    )
+
+
 @router.get('/trial', response_model=TrialInfoResponse)
 async def get_trial_info(
     user: User = Depends(get_current_cabinet_user),
     db: AsyncSession = Depends(get_cabinet_db),
 ):
-    """Get trial subscription info and availability."""
     await db.refresh(user, ['subscriptions'])
-
-    # Проверяем, отключён ли триал для этого типа пользователя
-    if settings.is_trial_disabled_for_user(getattr(user, 'auth_type', 'telegram')):
-        return TrialInfoResponse(
-            is_available=False,
-            duration_days=settings.TRIAL_DURATION_DAYS,
-            traffic_limit_gb=settings.TRIAL_TRAFFIC_LIMIT_GB,
-            device_limit=settings.TRIAL_DEVICE_LIMIT,
-            requires_payment=bool(settings.TRIAL_PAYMENT_ENABLED),
-            price_kopeks=0,
-            price_rubles=0,
-            reason_unavailable='Trial is not available for your account type',
-        )
-
-    duration_days = settings.TRIAL_DURATION_DAYS
-    traffic_limit_gb = settings.TRIAL_TRAFFIC_LIMIT_GB
-    device_limit = settings.TRIAL_DEVICE_LIMIT
-    requires_payment = bool(settings.TRIAL_PAYMENT_ENABLED)
-    price_kopeks = settings.TRIAL_ACTIVATION_PRICE if requires_payment else 0
-
-    # Get trial parameters from tariff if configured (same logic as activate_trial)
-    try:
-        from app.database.crud.tariff import get_tariff_by_id, get_trial_tariff
-
-        trial_tariff = await get_trial_tariff(db)
-
-        if not trial_tariff:
-            trial_tariff_id = settings.get_trial_tariff_id()
-            if trial_tariff_id > 0:
-                # Триальный тариф намеренно может быть НЕактивным (скрыт из списка
-                # покупки, но задаёт лимиты триала) — не отбраковываем по is_active,
-                # иначе триал падает на TRIAL_TRAFFIC_LIMIT_GB. Так же ведут себя
-                # бот и miniapp, и get_trial_tariff (по флагу is_trial_available).
-                trial_tariff = await get_tariff_by_id(db, trial_tariff_id)
-
-        if trial_tariff:
-            traffic_limit_gb = trial_tariff.traffic_limit_gb
-            device_limit = trial_tariff.device_limit
-            tariff_trial_days = getattr(trial_tariff, 'trial_duration_days', None)
-            if tariff_trial_days:
-                duration_days = tariff_trial_days
-    except Exception as e:
-        logger.error('Error getting trial tariff for info', error=e)
-
-    # Check if user already has an active subscription
-    subs = getattr(user, 'subscriptions', None) or []
-    has_active = any(s.status == 'active' and s.end_date and s.end_date > datetime.now(UTC) for s in subs)
-    has_used_trial = user.is_trial_already_used()
-
-    if has_active:
-        return TrialInfoResponse(
-            is_available=False,
-            duration_days=duration_days,
-            traffic_limit_gb=traffic_limit_gb,
-            device_limit=device_limit,
-            requires_payment=requires_payment,
-            price_kopeks=price_kopeks,
-            price_rubles=price_kopeks / 100,
-            reason_unavailable='You already have an active subscription',
-        )
-
-    if has_used_trial:
-        return TrialInfoResponse(
-            is_available=False,
-            duration_days=duration_days,
-            traffic_limit_gb=traffic_limit_gb,
-            device_limit=device_limit,
-            requires_payment=requires_payment,
-            price_kopeks=price_kopeks,
-            price_rubles=price_kopeks / 100,
-            reason_unavailable='Trial already used',
-        )
-
-    return TrialInfoResponse(
-        is_available=True,
-        duration_days=duration_days,
-        traffic_limit_gb=traffic_limit_gb,
-        device_limit=device_limit,
-        requires_payment=requires_payment,
-        price_kopeks=price_kopeks,
-        price_rubles=price_kopeks / 100,
-    )
+    return _trial_offer(user, await _configured_trial_tariff(db))
 
 
 @router.post('/trial', response_model=SubscriptionResponse)
@@ -1458,129 +1420,22 @@ async def activate_trial(
     db: AsyncSession = Depends(get_cabinet_db),
 ):
     """Activate trial subscription."""
-    await db.refresh(user, ['subscriptions'])
+    user = await lock_user_for_pricing(db, user.id)
+    tariff = await _configured_trial_tariff(db)
+    offer = _trial_offer(user, tariff)
+    if not offer.is_available:
+        raise HTTPException(400, offer.reason_unavailable)
+    if request and (
+        ('expected_tariff_id' in request.model_fields_set and request.expected_tariff_id != offer.tariff_id)
+        or (request.expected_price_kopeks is not None and request.expected_price_kopeks != offer.price_kopeks)
+    ):
+        raise HTTPException(409, 'Trial offer changed')
 
-    # Проверяем, отключён ли триал для этого типа пользователя
-    if settings.is_trial_disabled_for_user(getattr(user, 'auth_type', 'telegram')):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail='Trial is not available for your account type',
-        )
-
-    # Check if user already has an active subscription
-    subs = getattr(user, 'subscriptions', None) or []
-    has_active = any(s.status == 'active' and s.end_date and s.end_date > datetime.now(UTC) for s in subs)
-    if has_active:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail='You already have an active subscription',
-        )
-
-    # Check if user already used trial
-    if user.is_trial_already_used():
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail='Trial already used',
-        )
-
-    # Check if trial requires payment
-    requires_payment = bool(settings.TRIAL_PAYMENT_ENABLED)
-    if requires_payment:
-        from app.database.crud.user import subtract_user_balance
-
-        price_kopeks = settings.TRIAL_ACTIVATION_PRICE
-        if price_kopeks > 0 and user.balance_kopeks < price_kopeks:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f'Insufficient balance. Need {price_kopeks / 100:.2f} RUB',
-            )
-        trial_description = 'Активация триальной подписки'
-        success = await subtract_user_balance(
-            db,
-            user,
-            price_kopeks,
-            trial_description,
-            mark_as_paid_subscription=True,
-        )
-        if not success:
-            raise HTTPException(
-                status_code=status.HTTP_402_PAYMENT_REQUIRED,
-                detail='Failed to charge trial activation fee',
-            )
-
-        # Persist the request-body CID BEFORE create_transaction. The
-        # SUBSCRIPTION_PAYMENT below fires the purchase event centrally
-        # (background fire_purchase_bg reads the CID from the DB), so the CID
-        # must be stored and committed first or the fire races it and no-ops
-        # (#558449). store_cid_and_fire_trial below still handles the separate
-        # 'trial-add' event.
-        cabinet_cid = request.yandex_cid if request is not None else None
-        try:
-            from app.services import yandex_offline_conv_service as yandex_conv
-
-            await yandex_conv.store_cid_only(user.id, cabinet_cid)
-        except Exception as yconv_err:
-            logger.debug(
-                'yandex_conv CID persist (pre-transaction) failed (non-fatal)',
-                user_id=user.id,
-                error=str(yconv_err),
-            )
-
-        # Создаём транзакцию для учёта списания за триал
-        await create_transaction(
-            db,
-            user_id=user.id,
-            type=TransactionType.SUBSCRIPTION_PAYMENT,
-            amount_kopeks=price_kopeks,
-            description=trial_description,
-            payment_method=PaymentMethod.BALANCE,
-        )
-
-        logger.info('User paid kopeks for trial activation', user_id=user.id, price_kopeks=price_kopeks)
-
-    # Get trial parameters from tariff if configured (same logic as bot handler)
-    trial_duration = settings.TRIAL_DURATION_DAYS
-    trial_traffic_limit = settings.TRIAL_TRAFFIC_LIMIT_GB
-    trial_device_limit = settings.TRIAL_DEVICE_LIMIT
     trial_squads = []
-    tariff_id_for_trial = None
+    if tariff:
+        from app.database.crud.server_squad import get_effective_tariff_squad_uuids
 
-    # First check for tariff with is_trial_available flag in DB (set via admin panel)
-    # Then fallback to TRIAL_TARIFF_ID from settings
-    trial_tariff = None
-    try:
-        from app.database.crud.tariff import get_tariff_by_id, get_trial_tariff
-
-        trial_tariff = await get_trial_tariff(db)
-
-        if not trial_tariff:
-            trial_tariff_id = settings.get_trial_tariff_id()
-            if trial_tariff_id > 0:
-                # Триальный тариф намеренно может быть НЕактивным (скрыт из списка
-                # покупки, но задаёт лимиты триала) — не отбраковываем по is_active,
-                # иначе триал падает на TRIAL_TRAFFIC_LIMIT_GB. Так же ведут себя
-                # бот и miniapp, и get_trial_tariff (по флагу is_trial_available).
-                trial_tariff = await get_tariff_by_id(db, trial_tariff_id)
-
-        if trial_tariff:
-            from app.database.crud.server_squad import get_effective_tariff_squad_uuids
-
-            trial_traffic_limit = trial_tariff.traffic_limit_gb
-            trial_device_limit = trial_tariff.device_limit
-            trial_squads = await get_effective_tariff_squad_uuids(db, trial_tariff.allowed_squads)
-            tariff_id_for_trial = trial_tariff.id
-            tariff_trial_days = getattr(trial_tariff, 'trial_duration_days', None)
-            if tariff_trial_days:
-                trial_duration = tariff_trial_days
-            logger.info(
-                'Using trial tariff (ID: ) with squads',
-                trial_tariff_name=trial_tariff.name,
-                trial_tariff_id=trial_tariff.id,
-                trial_squads=trial_squads,
-            )
-    except Exception as e:
-        logger.error('Error getting trial tariff', error=e)
-
+        trial_squads = await get_effective_tariff_squad_uuids(db, tariff.allowed_squads)
     # No trial tariff configured, use the legacy random trial squad fallback.
     if not trial_squads:
         from app.database.crud.server_squad import get_random_trial_squad_uuid
@@ -1588,16 +1443,54 @@ async def activate_trial(
         trial_squad_uuid = await get_random_trial_squad_uuid(db)
         trial_squads = [trial_squad_uuid] if trial_squad_uuid else []
 
+    transaction = None
+    trial_description = 'Активация триальной подписки'
+    if offer.requires_payment:
+        if user.balance_kopeks < offer.price_kopeks:
+            raise HTTPException(400, 'Insufficient balance for trial activation')
+        charged = await subtract_user_balance(
+            db, user, offer.price_kopeks, trial_description, mark_as_paid_subscription=True, commit=False
+        )
+        if not charged:
+            raise HTTPException(402, 'Failed to charge trial activation fee')
+        transaction = await create_transaction(
+            db,
+            user.id,
+            TransactionType.SUBSCRIPTION_PAYMENT,
+            offer.price_kopeks,
+            trial_description,
+            PaymentMethod.BALANCE,
+            commit=False,
+        )
+
     # Create trial subscription
     subscription = await create_trial_subscription(
         db=db,
         user_id=user.id,
-        duration_days=trial_duration,
-        traffic_limit_gb=trial_traffic_limit,
-        device_limit=trial_device_limit,
+        duration_days=offer.duration_days,
+        traffic_limit_gb=offer.traffic_limit_gb,
+        device_limit=offer.device_limit,
         connected_squads=trial_squads or None,
-        tariff_id=tariff_id_for_trial,
+        tariff_id=offer.tariff_id,
     )
+
+    if transaction:
+        # The subscription, fee and receipt have now committed together.
+        try:
+            from app.services import yandex_offline_conv_service as yandex_conv
+
+            await yandex_conv.store_cid_only(user.id, request.yandex_cid if request else None)
+        except Exception as err:
+            logger.debug('Trial purchase CID unavailable', error=err)
+        await emit_transaction_side_effects(
+            db,
+            transaction,
+            amount_kopeks=offer.price_kopeks,
+            user_id=user.id,
+            type=TransactionType.SUBSCRIPTION_PAYMENT,
+            payment_method=PaymentMethod.BALANCE,
+            description=trial_description,
+        )
 
     logger.info('Trial subscription activated for user', user_id=user.id)
 
@@ -1642,7 +1535,7 @@ async def activate_trial(
             bot = create_bot()
             try:
                 notification_service = AdminNotificationService(bot)
-                charged_amount = settings.TRIAL_ACTIVATION_PRICE if requires_payment else None
+                charged_amount = offer.price_kopeks if offer.requires_payment else None
                 await notification_service.send_trial_activation_notification(
                     db, user, subscription, charged_amount_kopeks=charged_amount
                 )
@@ -1670,4 +1563,5 @@ async def activate_trial(
             error=str(yconv_err),
         )
 
+    await db.refresh(subscription, ['tariff'])
     return _subscription_to_response(subscription, user=user)

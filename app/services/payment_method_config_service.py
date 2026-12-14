@@ -550,6 +550,8 @@ async def update_config(
         'is_enabled',
         'display_name',
         'description',
+        'display_icon',
+        'option_icons',
         'sub_options',
         'quick_amounts',
         'min_amount_kopeks',
@@ -689,7 +691,8 @@ async def get_enabled_methods_for_user(
             for opt in available_sub_options:
                 opt_id = opt['id']
                 if config.sub_options.get(opt_id, True):
-                    enabled_options.append(opt)
+                    icon = (config.option_icons or {}).get(opt_id)
+                    enabled_options.append({**opt, 'display_icon': icon} if icon else opt)
             if enabled_options:
                 options = enabled_options
 
@@ -698,6 +701,7 @@ async def get_enabled_methods_for_user(
                 'id': method_id,
                 'name': display_name,
                 'description': config.description,
+                'display_icon': config.display_icon,
                 'min_amount_kopeks': min_amount,
                 'max_amount_kopeks': max_amount,
                 'options': options,

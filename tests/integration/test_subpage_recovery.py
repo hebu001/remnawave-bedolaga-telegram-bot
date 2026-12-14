@@ -654,3 +654,79 @@ async def test_recovery_loop_drains_durable_work_with_empty_legacy_queue(session
     async with sessions() as db:
         assert (await db.get(RenewalSyncTask, ctx.sub_id)).status == 'done'
     assert len((await snapshot(sessions))['ledger']) == 2
+
+
+@pytest.mark.parametrize('selected_extra', [0, 1, 4])
+@pytest.mark.parametrize('pay_from_balance', [False, True])
+async def test_cabinet_checkout_devices_only_change_on_settlement(
+    sessions, order_context, monkeypatch, pay_from_balance, selected_extra
+):
+    from app.cabinet.routes.subscription_modules import checkout
+    from app.cabinet.schemas.balance import PaymentMethodResponse
+
+    ctx = order_context
+    async with sessions() as db:
+        user = await db.get(User, ctx.user_id)
+        user.balance_kopeks = 50000 if pay_from_balance else 9200
+        sub = await db.get(Subscription, ctx.sub_id)
+        sub.device_limit = 5
+        await db.commit()
+    order_ref = {}
+
+    async def mock_gateway(db, user, sub_id, days, method, token, amount, url, **kwargs):
+        order_ref.update(
+            token=token,
+            amount=amount,
+            method=method,
+            external_id=uuid4().hex,
+            metadata={'purpose': 'subpage_renewal', 'invoice_token': token, 'order_version': '1'},
+        )
+        assert kwargs['option'] == 'card'
+        return 'https://bank.example.invalid/test', 12, order_ref['external_id']
+
+    monkeypatch.setattr(
+        checkout,
+        'get_payment_methods',
+        AsyncMock(
+            return_value=[
+                PaymentMethodResponse(
+                    id='yookassa',
+                    name='YooKassa',
+                    is_available=True,
+                    min_amount_kopeks=100,
+                    max_amount_kopeks=1000000,
+                    options=[{'id': 'card', 'name': 'Card'}],
+                )
+            ]
+        ),
+    )
+    monkeypatch.setattr(checkout, 'issue_renewal_payment', mock_gateway)
+    async with sessions() as db:
+        user = await lock_user_for_pricing(db, ctx.user_id)
+        q = await checkout.quote(ctx.sub_id, ctx.tariff_id, selected_extra, user, db)
+        total = 10000 + 1000 * selected_extra
+        assert q['periods']['30'] == total
+        assert (await db.get(Subscription, ctx.sub_id)).device_limit == 5
+        body = checkout.CheckoutOrder(
+            subscription_id=ctx.sub_id,
+            tariff_id=ctx.tariff_id,
+            period_days=30,
+            extra_devices=selected_extra,
+            expected_total=total,
+            expected_payable=0 if pay_from_balance else total - 9200,
+            expected_end_date=q['end_date'],
+            method='balance' if pay_from_balance else 'yookassa',
+            option=None if pay_from_balance else 'card',
+        )
+        await checkout.order(body, user, db)
+    if not pay_from_balance:
+        async with sessions() as db:
+            assert (await db.get(Subscription, ctx.sub_id)).device_limit == 5
+            assert (await db.get(User, ctx.user_id)).balance_kopeks == 9200
+        await notify(sessions, ctx, order_ref)
+        await notify(sessions, ctx, order_ref)
+    async with sessions() as db:
+        sub = await db.get(Subscription, ctx.sub_id)
+        assert sub.device_limit == 2 + selected_extra
+        assert sub.end_date == ctx.old_end + timedelta(days=30)
+        assert (await db.get(User, ctx.user_id)).balance_kopeks == (50000 - total if pay_from_balance else 0)

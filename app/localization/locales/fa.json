@@ -1614,7 +1614,7 @@
   "SUBSCRIPTION_DEVICE_FEATURED_APP": "📋 <b>اپلیکیشن پیشنهادی:</b> {app_name}",
   "SUBSCRIPTION_DEVICE_GUIDE_TITLE": "📱 <b>تنظیم برای {device_name}</b>",
   "SUBSCRIPTION_DEVICE_HOW_TO_STEP1": "1. اپلیکیشن را از لینک بالا نصب کنید",
-  "SUBSCRIPTION_DEVICE_HOW_TO_STEP2": "2. دکمه «اتصال» زیر بزنید",
+  "SUBSCRIPTION_DEVICE_HOW_TO_ADD": "2. اشتراک را به برنامه انتخابی اضافه کنید",
   "SUBSCRIPTION_DEVICE_HOW_TO_STEP3": "3. اپلیکیشن را باز و لینک را وارد کنید",
   "SUBSCRIPTION_DEVICE_HOW_TO_STEP4": "4. به سرور متصل شوید",
   "SUBSCRIPTION_DEVICE_HOW_TO_TITLE": "💡 <b>نحوه اتصال:</b>",

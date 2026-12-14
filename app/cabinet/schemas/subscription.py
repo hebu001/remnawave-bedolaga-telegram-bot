@@ -162,6 +162,9 @@ class TrialActivateRequest(BaseModel):
     events. The endpoint previously took no body so cabinet calls can still
     POST without a payload — all fields are optional."""
 
+    expected_tariff_id: int | None = Field(None, gt=0)
+    expected_price_kopeks: int | None = Field(None, ge=0)
+
     # See PurchasePreviewRequest.yandex_cid (#558449).
     yandex_cid: str | None = Field(
         None,
@@ -173,6 +176,9 @@ class TrialActivateRequest(BaseModel):
 class TrialInfoResponse(BaseModel):
     """Trial subscription info."""
 
+    tariff_id: int | None = None
+    tariff_name: str | None = None
+    tariff_description: str | None = None
     is_available: bool
     duration_days: int
     traffic_limit_gb: int
@@ -219,6 +225,7 @@ class PurchasePreviewRequest(BaseModel):
 class TariffPurchaseRequest(BaseModel):
     """Request to purchase a tariff."""
 
+    expected_total_kopeks: int | None = Field(None, ge=0, description='Confirmed checkout price, including discounts')
     tariff_id: int = Field(..., description='Tariff ID to purchase')
     period_days: int = Field(..., ge=1, le=3650, description='Period in days')
     traffic_gb: int | None = Field(

@@ -364,6 +364,7 @@ class SubscriptionRenewalService:
         pricing: SubscriptionRenewalPricing | RenewalPricing,
         *,
         charge_balance_amount: int | None = None,
+        device_limit: int | None = None,
         description: str | None = None,
         payment_method: PaymentMethod | None = None,
         commit: bool = True,
@@ -412,7 +413,13 @@ class SubscriptionRenewalService:
             )
             subscription_before = locked_result.scalar_one()
             old_end_date = subscription_before.end_date
-            subscription_after = await extend_subscription(db, subscription_before, period_days, commit=False)
+            subscription_after = await extend_subscription(
+                db,
+                subscription_before,
+                period_days,
+                commit=False,
+                **({'device_limit': device_limit} if device_limit is not None else {}),
+            )
 
             if isinstance(pricing, SubscriptionRenewalPricing):
                 server_ids = pricing.server_ids or []

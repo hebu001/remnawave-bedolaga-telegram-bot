@@ -213,6 +213,8 @@ async def create_invoice_record(
     pricing,
     method: str,
     token: str | None = None,
+    checkout_device_limit: int | None = None,
+    invoice_amount: int | None = None,
 ) -> str:
     """Persist the immutable quote BEFORE sending a request to the provider."""
     token = token or secrets.token_urlsafe(24)
@@ -223,9 +225,12 @@ async def create_invoice_record(
             user_id=user.id,
             subscription_id=subscription.id,
             period_days=pricing.period_days,
-            amount_kopeks=pricing.final_total,
+            amount_kopeks=pricing.final_total if invoice_amount is None else invoice_amount,
             method=method,
-            configuration=quote_configuration(user, subscription),
+            configuration={
+                **quote_configuration(user, subscription),
+                **({'checkout_device_limit': checkout_device_limit} if checkout_device_limit is not None else {}),
+            },
             pricing=asdict(pricing),
         )
     )
@@ -467,6 +472,8 @@ async def fulfill_paid_invoice(db: AsyncSession, token: str) -> None:
         )
         # populate_existing on eager User must not overwrite the pending credit.
         # create_transaction(commit=False) flushed that credit before this query.
+        configuration = dict(invoice.configuration or {})
+        checkout_limit = configuration.pop('checkout_device_limit', None)
         reason = None
         pricing = None
         if not invoice.configuration or not invoice.pricing:
@@ -475,14 +482,22 @@ async def fulfill_paid_invoice(db: AsyncSession, token: str) -> None:
             reason = 'subscription_unavailable'
         elif amount != invoice.amount_kopeks:
             reason = 'amount_mismatch'
-        elif quote_configuration(user, sub) != invoice.configuration:
+        elif quote_configuration(user, sub) != configuration:
             reason = 'configuration_changed'
         else:
-            pricing = await pricing_engine.calculate_renewal_price(db, sub, invoice.period_days, user=user)
+            if checkout_limit is not None:
+                pricing = await pricing_engine.calculate_tariff_purchase_price(
+                    sub.tariff,
+                    invoice.period_days,
+                    device_limit=checkout_limit,
+                    user=user,
+                )
+            else:
+                pricing = await pricing_engine.calculate_renewal_price(db, sub, invoice.period_days, user=user)
             current = asdict(pricing)
             if any(current[key] != invoice.pricing.get(key) for key in current if key != 'breakdown'):
                 reason = 'price_or_discount_changed'
-            elif user.balance_kopeks < amount:
+            elif user.balance_kopeks < pricing.final_total:
                 reason = 'previous_credit_already_spent'
 
         result = None
@@ -501,7 +516,8 @@ async def fulfill_paid_invoice(db: AsyncSession, token: str) -> None:
                 user,
                 sub,
                 pricing,
-                charge_balance_amount=amount,
+                charge_balance_amount=pricing.final_total,
+                **({'device_limit': checkout_limit} if checkout_limit is not None else {}),
                 description=description,
                 payment_method=method,
                 commit=False,

@@ -1494,7 +1494,7 @@
   "SUBSCRIPTION_DEVICE_FEATURED_APP": "📋 <b>Recommended app:</b> {app_name}",
   "SUBSCRIPTION_DEVICE_GUIDE_TITLE": "📱 <b>Setup for {device_name}</b>",
   "SUBSCRIPTION_DEVICE_HOW_TO_STEP1": "1. Install the app from the link above",
-  "SUBSCRIPTION_DEVICE_HOW_TO_STEP2": "2. Tap the \"Connect\" button below",
+  "SUBSCRIPTION_DEVICE_HOW_TO_ADD": "2. Add the subscription to your chosen app",
   "SUBSCRIPTION_DEVICE_HOW_TO_STEP3": "3. Open the app and paste the link",
   "SUBSCRIPTION_DEVICE_HOW_TO_STEP4": "4. Connect to a server",
   "SUBSCRIPTION_DEVICE_HOW_TO_TITLE": "💡 <b>How to connect:</b>",
